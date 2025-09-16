@@ -4,319 +4,222 @@
 #include "ch32fun.h"
 #include <stdio.h>
 
-// DS3231 I2C address
-#define DS3231_I2C_ADDR 0x68
+// DS3231 Constants
+#define DS3231_I2C_ADDR      0x68
+#define DS3231_WRITE_ADDR    (DS3231_I2C_ADDR << 1)
+#define DS3231_READ_ADDR     ((DS3231_I2C_ADDR << 1) | 1)
 
-// DS3231 Register addresses
-#define DS3231_REG_SECONDS   0x00
-#define DS3231_REG_MINUTES   0x01
-#define DS3231_REG_HOURS     0x02
-#define DS3231_REG_DAY       0x03
-#define DS3231_REG_DATE      0x04
-#define DS3231_REG_MONTH     0x05
-#define DS3231_REG_YEAR      0x06
-#define DS3231_REG_ALARM1    0x07
-#define DS3231_REG_ALARM2    0x0B
+// Register addresses
+#define DS3231_REG_TIME      0x00  // Start of time registers (7 bytes)
 #define DS3231_REG_CONTROL   0x0E
 #define DS3231_REG_STATUS    0x0F
 #define DS3231_REG_AGING     0x10
 #define DS3231_REG_TEMP_MSB  0x11
 #define DS3231_REG_TEMP_LSB  0x12
 
-// I2C pin definitions
+// I2C Configuration
 #define DS3231_SDA PC1
 #define DS3231_SCL PC2
+#define I2C_DELAY_US 5
 
-// I2C speed control
-#define I2CDELAY() Delay_Us(5)
+// Macros for cleaner I2C operations
+#define SDA_HIGH() funDigitalWrite(DS3231_SDA, 1)
+#define SDA_LOW()  funDigitalWrite(DS3231_SDA, 0)
+#define SCL_HIGH() funDigitalWrite(DS3231_SCL, 1)
+#define SCL_LOW()  funDigitalWrite(DS3231_SCL, 0)
+#define SDA_READ() funDigitalRead(DS3231_SDA)
+#define I2C_DELAY() Delay_Us(I2C_DELAY_US)
 
 // Time structure
 typedef struct {
-    uint8_t seconds;
-    uint8_t minutes;
-    uint8_t hours;
-    uint8_t day;      // Day of week (1-7)
-    uint8_t date;     // Day of month (1-31)
-    uint8_t month;
-    uint8_t year;     // Year (00-99)
+    uint8_t seconds, minutes, hours;
+    uint8_t day, date, month, year;
 } DS3231_Time;
 
-// Function prototypes
-void ds3231_i2c_init(void);
-void ds3231_i2c_start(void);
-void ds3231_i2c_stop(void);
-uint8_t ds3231_i2c_write_byte(uint8_t data);
-uint8_t ds3231_i2c_read_byte(uint8_t ack);
-uint8_t ds3231_write_reg(uint8_t reg, uint8_t data);
-uint8_t ds3231_read_reg(uint8_t reg, uint8_t *data);
-uint8_t ds3231_read_time(DS3231_Time *time);
-uint8_t ds3231_write_time(DS3231_Time *time);
-uint8_t ds3231_set_aging_offset(int8_t offset);
-uint8_t ds3231_get_aging_offset(int8_t *offset);
-float ds3231_get_temperature(void);
-uint8_t bcd_to_dec(uint8_t bcd);
-uint8_t dec_to_bcd(uint8_t dec);
+// Static inline functions for better optimization
+static inline uint8_t bcd_to_dec(uint8_t bcd) {
+    return (bcd >> 4) * 10 + (bcd & 0x0F);
+}
 
-// Implementation
+static inline uint8_t dec_to_bcd(uint8_t dec) {
+    return ((dec / 10) << 4) | (dec % 10);
+}
 
-void ds3231_i2c_init(void)
-{
+// I2C Functions
+static inline void ds3231_i2c_init(void) {
     funGpioInitAll();
     funPinMode(DS3231_SDA, GPIO_CFGLR_OUT_10Mhz_OD);
     funPinMode(DS3231_SCL, GPIO_CFGLR_OUT_10Mhz_OD);
-    funDigitalWrite(DS3231_SDA, 1);
-    funDigitalWrite(DS3231_SCL, 1);
-    I2CDELAY();
+    SDA_HIGH();
+    SCL_HIGH();
+    I2C_DELAY();
 }
 
-void ds3231_i2c_start(void)
-{
-    funDigitalWrite(DS3231_SDA, 1);
-    funDigitalWrite(DS3231_SCL, 1);
-    I2CDELAY();
-    funDigitalWrite(DS3231_SDA, 0);
-    I2CDELAY();
-    funDigitalWrite(DS3231_SCL, 0);
-    I2CDELAY();
+static inline void ds3231_i2c_start(void) {
+    SDA_HIGH(); SCL_HIGH(); I2C_DELAY();
+    SDA_LOW();  I2C_DELAY();
+    SCL_LOW();  I2C_DELAY();
 }
 
-void ds3231_i2c_stop(void)
-{
-    funDigitalWrite(DS3231_SDA, 0);
-    I2CDELAY();
-    funDigitalWrite(DS3231_SCL, 1);
-    I2CDELAY();
-    funDigitalWrite(DS3231_SDA, 1);
-    I2CDELAY();
+static inline void ds3231_i2c_stop(void) {
+    SDA_LOW();  I2C_DELAY();
+    SCL_HIGH(); I2C_DELAY();
+    SDA_HIGH(); I2C_DELAY();
 }
 
-uint8_t ds3231_i2c_write_byte(uint8_t data)
-{
-    uint8_t i;
-    for(i = 0; i < 8; i++)
-    {
-        if(data & 0x80)
-        {
-            funDigitalWrite(DS3231_SDA, 1);
-        }
-        else
-        {
-            funDigitalWrite(DS3231_SDA, 0);
+static uint8_t ds3231_i2c_write_byte(uint8_t data) {
+    for(uint8_t i = 0; i < 8; i++) {
+        if(data & 0x80) {
+            SDA_HIGH();
+        } else {
+            SDA_LOW();
         }
         data <<= 1;
-        I2CDELAY();
-        funDigitalWrite(DS3231_SCL, 1);
-        I2CDELAY();
-        funDigitalWrite(DS3231_SCL, 0);
-        I2CDELAY();
+        I2C_DELAY();
+        SCL_HIGH(); I2C_DELAY();
+        SCL_LOW();  I2C_DELAY();
     }
 
     // Read ACK
     funPinMode(DS3231_SDA, GPIO_CFGLR_IN_PUPD);
-    funDigitalWrite(DS3231_SDA, 1);
-    I2CDELAY();
-    funDigitalWrite(DS3231_SCL, 1);
-    I2CDELAY();
-    i = funDigitalRead(DS3231_SDA);
-    funDigitalWrite(DS3231_SCL, 0);
-    I2CDELAY();
+    SDA_HIGH(); I2C_DELAY();
+    SCL_HIGH(); I2C_DELAY();
+    uint8_t ack = SDA_READ();
+    SCL_LOW();  I2C_DELAY();
     funPinMode(DS3231_SDA, GPIO_CFGLR_OUT_10Mhz_OD);
 
-    return i;
+    return ack;
 }
 
-uint8_t ds3231_i2c_read_byte(uint8_t ack)
-{
+static uint8_t ds3231_i2c_read_byte(uint8_t send_ack) {
     uint8_t data = 0;
-    uint8_t i;
 
     funPinMode(DS3231_SDA, GPIO_CFGLR_IN_PUPD);
-    funDigitalWrite(DS3231_SDA, 1);
+    SDA_HIGH();
 
-    for(i = 0; i < 8; i++)
-    {
+    for(uint8_t i = 0; i < 8; i++) {
         data <<= 1;
-        I2CDELAY();
-        funDigitalWrite(DS3231_SCL, 1);
-        I2CDELAY();
-        if(funDigitalRead(DS3231_SDA))
-            data |= 0x01;
-        funDigitalWrite(DS3231_SCL, 0);
-        I2CDELAY();
+        I2C_DELAY();
+        SCL_HIGH(); I2C_DELAY();
+        if(SDA_READ()) data |= 1;
+        SCL_LOW();  I2C_DELAY();
     }
 
     funPinMode(DS3231_SDA, GPIO_CFGLR_OUT_10Mhz_OD);
-
-    // Send ACK/NACK
-    if(ack)
-    {
-        funDigitalWrite(DS3231_SDA, 0);
+    if(send_ack) {
+        SDA_LOW();
+    } else {
+        SDA_HIGH();
     }
-    else
-    {
-        funDigitalWrite(DS3231_SDA, 1);
-    }
-    I2CDELAY();
-    funDigitalWrite(DS3231_SCL, 1);
-    I2CDELAY();
-    funDigitalWrite(DS3231_SCL, 0);
-    I2CDELAY();
+    I2C_DELAY();
+    SCL_HIGH(); I2C_DELAY();
+    SCL_LOW();  I2C_DELAY();
 
     return data;
 }
 
-uint8_t ds3231_write_reg(uint8_t reg, uint8_t data)
-{
+// Helper function to start I2C transaction
+static uint8_t ds3231_start_write(uint8_t reg) {
     ds3231_i2c_start();
-    if(ds3231_i2c_write_byte(DS3231_I2C_ADDR << 1)) // Write address
-    {
-        ds3231_i2c_stop();
-        return 1;
-    }
-    if(ds3231_i2c_write_byte(reg)) // Register address
-    {
-        ds3231_i2c_stop();
-        return 1;
-    }
-    if(ds3231_i2c_write_byte(data)) // Data
-    {
-        ds3231_i2c_stop();
-        return 1;
-    }
-    ds3231_i2c_stop();
+    if(ds3231_i2c_write_byte(DS3231_WRITE_ADDR)) return 1;
+    if(ds3231_i2c_write_byte(reg)) return 1;
     return 0;
 }
 
-uint8_t ds3231_read_reg(uint8_t reg, uint8_t *data)
-{
-    ds3231_i2c_start();
-    if(ds3231_i2c_write_byte(DS3231_I2C_ADDR << 1)) // Write address
-    {
-        ds3231_i2c_stop();
-        return 1;
-    }
-    if(ds3231_i2c_write_byte(reg)) // Register address
-    {
-        ds3231_i2c_stop();
-        return 1;
-    }
-
-    ds3231_i2c_start(); // Repeated start
-    if(ds3231_i2c_write_byte((DS3231_I2C_ADDR << 1) | 1)) // Read address
-    {
-        ds3231_i2c_stop();
-        return 1;
-    }
-    *data = ds3231_i2c_read_byte(0); // Read with NACK
+// Simplified register operations
+static uint8_t ds3231_write_reg(uint8_t reg, uint8_t data) {
+    if(ds3231_start_write(reg)) goto error;
+    if(ds3231_i2c_write_byte(data)) goto error;
     ds3231_i2c_stop();
     return 0;
-}
-
-uint8_t bcd_to_dec(uint8_t bcd)
-{
-    return (bcd >> 4) * 10 + (bcd & 0x0F);
-}
-
-uint8_t dec_to_bcd(uint8_t dec)
-{
-    return ((dec / 10) << 4) | (dec % 10);
-}
-
-uint8_t ds3231_read_time(DS3231_Time *time)
-{
-    uint8_t data[7];
-
-    ds3231_i2c_start();
-    if(ds3231_i2c_write_byte(DS3231_I2C_ADDR << 1)) // Write address
-    {
-        ds3231_i2c_stop();
-        return 1;
-    }
-    if(ds3231_i2c_write_byte(DS3231_REG_SECONDS)) // Start register
-    {
-        ds3231_i2c_stop();
-        return 1;
-    }
-
-    ds3231_i2c_start(); // Repeated start
-    if(ds3231_i2c_write_byte((DS3231_I2C_ADDR << 1) | 1)) // Read address
-    {
-        ds3231_i2c_stop();
-        return 1;
-    }
-
-    // Read 7 registers
-    for(int i = 0; i < 6; i++)
-        data[i] = ds3231_i2c_read_byte(1); // ACK
-    data[6] = ds3231_i2c_read_byte(0); // NACK on last byte
-
-    ds3231_i2c_stop();
-
-    time->seconds = bcd_to_dec(data[0] & 0x7F);
-    time->minutes = bcd_to_dec(data[1]);
-    time->hours = bcd_to_dec(data[2] & 0x3F);
-    time->day = data[3];
-    time->date = bcd_to_dec(data[4]);
-    time->month = bcd_to_dec(data[5] & 0x1F);
-    time->year = bcd_to_dec(data[6]);
-
-    return 0;
-}
-
-uint8_t ds3231_write_time(DS3231_Time *time)
-{
-    ds3231_i2c_start();
-    if(ds3231_i2c_write_byte(DS3231_I2C_ADDR << 1)) // Write address
-    {
-        ds3231_i2c_stop();
-        return 1;
-    }
-    if(ds3231_i2c_write_byte(DS3231_REG_SECONDS)) // Start register
-    {
-        ds3231_i2c_stop();
-        return 1;
-    }
-
-    // Write time registers
-    if(ds3231_i2c_write_byte(dec_to_bcd(time->seconds))) goto error;
-    if(ds3231_i2c_write_byte(dec_to_bcd(time->minutes))) goto error;
-    if(ds3231_i2c_write_byte(dec_to_bcd(time->hours))) goto error;
-    if(ds3231_i2c_write_byte(time->day)) goto error;
-    if(ds3231_i2c_write_byte(dec_to_bcd(time->date))) goto error;
-    if(ds3231_i2c_write_byte(dec_to_bcd(time->month))) goto error;
-    if(ds3231_i2c_write_byte(dec_to_bcd(time->year))) goto error;
-
-    ds3231_i2c_stop();
-    return 0;
-
 error:
     ds3231_i2c_stop();
     return 1;
 }
 
-uint8_t ds3231_set_aging_offset(int8_t offset)
-{
+static uint8_t ds3231_read_reg(uint8_t reg, uint8_t *data) {
+    if(ds3231_start_write(reg)) goto error;
+    ds3231_i2c_start();  // Repeated start
+    if(ds3231_i2c_write_byte(DS3231_READ_ADDR)) goto error;
+    *data = ds3231_i2c_read_byte(0);
+    ds3231_i2c_stop();
+    return 0;
+error:
+    ds3231_i2c_stop();
+    return 1;
+}
+
+// Burst read multiple registers
+static uint8_t ds3231_read_burst(uint8_t reg, uint8_t *data, uint8_t len) {
+    if(ds3231_start_write(reg)) goto error;
+    ds3231_i2c_start();
+    if(ds3231_i2c_write_byte(DS3231_READ_ADDR)) goto error;
+
+    for(uint8_t i = 0; i < len - 1; i++)
+        data[i] = ds3231_i2c_read_byte(1);  // ACK
+    data[len - 1] = ds3231_i2c_read_byte(0);  // NACK
+
+    ds3231_i2c_stop();
+    return 0;
+error:
+    ds3231_i2c_stop();
+    return 1;
+}
+
+// High-level functions
+static uint8_t ds3231_read_time(DS3231_Time *time) {
+    uint8_t data[7];
+    if(ds3231_read_burst(DS3231_REG_TIME, data, 7)) return 1;
+
+    time->seconds = bcd_to_dec(data[0] & 0x7F);
+    time->minutes = bcd_to_dec(data[1]);
+    time->hours   = bcd_to_dec(data[2] & 0x3F);
+    time->day     = data[3];
+    time->date    = bcd_to_dec(data[4]);
+    time->month   = bcd_to_dec(data[5] & 0x1F);
+    time->year    = bcd_to_dec(data[6]);
+
+    return 0;
+}
+
+static uint8_t ds3231_write_time(DS3231_Time *time) {
+    if(ds3231_start_write(DS3231_REG_TIME)) goto error;
+
+    uint8_t regs[] = {
+        dec_to_bcd(time->seconds),
+        dec_to_bcd(time->minutes),
+        dec_to_bcd(time->hours),
+        time->day,
+        dec_to_bcd(time->date),
+        dec_to_bcd(time->month),
+        dec_to_bcd(time->year)
+    };
+
+    for(uint8_t i = 0; i < 7; i++)
+        if(ds3231_i2c_write_byte(regs[i])) goto error;
+
+    ds3231_i2c_stop();
+    return 0;
+error:
+    ds3231_i2c_stop();
+    return 1;
+}
+
+static inline uint8_t ds3231_set_aging_offset(int8_t offset) {
     return ds3231_write_reg(DS3231_REG_AGING, (uint8_t)offset);
 }
 
-uint8_t ds3231_get_aging_offset(int8_t *offset)
-{
+static uint8_t ds3231_get_aging_offset(int8_t *offset) {
     uint8_t data;
-    if(ds3231_read_reg(DS3231_REG_AGING, &data))
-        return 1;
+    if(ds3231_read_reg(DS3231_REG_AGING, &data)) return 1;
     *offset = (int8_t)data;
     return 0;
 }
 
-float ds3231_get_temperature(void)
-{
-    uint8_t msb, lsb;
-    if(ds3231_read_reg(DS3231_REG_TEMP_MSB, &msb))
-        return -999.0;
-    if(ds3231_read_reg(DS3231_REG_TEMP_LSB, &lsb))
-        return -999.0;
-
-    return (float)((int8_t)msb) + (float)(lsb >> 6) * 0.25;
+static float ds3231_get_temperature(void) {
+    uint8_t data[2];
+    if(ds3231_read_burst(DS3231_REG_TEMP_MSB, data, 2)) return -999.0;
+    return (float)((int8_t)data[0]) + (float)(data[1] >> 6) * 0.25;
 }
 
 #endif
