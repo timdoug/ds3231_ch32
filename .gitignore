@@ -1,0 +1,16 @@
+# Build artifacts
+*.elf
+*.bin
+*.hex
+*.lst
+*.map
+*.o
+*.d
+
+# CH32 generated files
+generated__.ld
+
+# Editor files
+*.swp
+*~
+.DS_Store
