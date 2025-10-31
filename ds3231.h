@@ -205,8 +205,29 @@ error:
     return 1;
 }
 
+// Force a temperature conversion to apply aging offset immediately
+static uint8_t ds3231_force_temp_conversion(void) {
+    uint8_t control;
+    // Read current control register
+    if(ds3231_read_reg(DS3231_REG_CONTROL, &control)) return 1;
+
+    // Set CONV bit (bit 5) to force temperature conversion
+    control |= 0x20;  // CONV bit is bit 5
+
+    // Write back control register
+    return ds3231_write_reg(DS3231_REG_CONTROL, control);
+}
+
 static inline uint8_t ds3231_set_aging_offset(int8_t offset) {
-    return ds3231_write_reg(DS3231_REG_AGING, (uint8_t)offset);
+    // First, set the aging offset
+    if(ds3231_write_reg(DS3231_REG_AGING, (uint8_t)offset)) return 1;
+
+    // Force a temperature conversion to apply the new offset immediately
+    // This makes the frequency adjustment take effect right away
+    // instead of waiting up to 64 seconds for the next automatic conversion
+    ds3231_force_temp_conversion();
+
+    return 0;
 }
 
 static uint8_t ds3231_get_aging_offset(int8_t *offset) {

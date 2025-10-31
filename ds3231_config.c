@@ -3,6 +3,11 @@
 #include <string.h>
 #include "ds3231.h"
 
+// Define abs() for embedded use (avoid stdlib.h)
+#ifndef abs
+#define abs(x) ((x) < 0 ? -(x) : (x))
+#endif
+
 #define INPUT_BUFFER_SIZE 32
 
 static char input_buffer[INPUT_BUFFER_SIZE];
@@ -32,7 +37,7 @@ static void handle_continuous(void);
 static const MenuItem menu_items[] = {
     {'1', "Read time/date",         handle_read_time},
     {'2', "Set time (HH:MM:SS)",    handle_set_time},
-    {'3', "Set date (DD/MM/YY)",    handle_set_date},
+    {'3', "Set date (YYYY-MM-DD)",  handle_set_date},
     {'4', "Set aging offset",       handle_set_aging},
     {'5', "Read aging offset",      handle_read_aging},
     {'6', "Read temperature",       handle_temperature},
@@ -51,9 +56,9 @@ static void print_menu(void) {
 }
 
 static void print_time(const DS3231_Time *time) {
-    printf("Time: %02d:%02d:%02d  Date: %02d/%02d/20%02d  Day: %d\r\n",
+    printf("Time: %02d:%02d:%02d  Date: %04d-%02d-%02d  Day: %d\r\n",
            time->hours, time->minutes, time->seconds,
-           time->date, time->month, time->year, time->day);
+           2000 + time->year, time->month, time->date, time->day);
 }
 
 static char get_char(void) {
@@ -83,21 +88,160 @@ static void read_line(void) {
     }
 }
 
-// Simplified number parsing
-static int parse_int(const char **str) {
-    int result = 0;
-    while(**str >= '0' && **str <= '9') {
-        result = result * 10 + (*(*str)++ - '0');
+
+// Robust integer parsing with validation
+// Returns 1 on success, 0 on failure
+static int parse_int_validated(const char *str, int *result) {
+    int sign = 1;
+    int value = 0;
+
+    // Skip whitespace
+    while(*str == ' ' || *str == '\t') str++;
+
+    // Check for empty string
+    if(*str == '\0' || *str == '\r' || *str == '\n') return 0;
+
+    // Handle sign
+    if(*str == '-') {
+        sign = -1;
+        str++;
+    } else if(*str == '+') {
+        str++;
     }
-    return result;
+
+    // Must have at least one digit after sign
+    if(*str < '0' || *str > '9') return 0;
+
+    // Parse digits
+    while(*str >= '0' && *str <= '9') {
+        // Check for overflow (simple check for int bounds)
+        if(value > 214748364) return 0; // Will overflow on next multiply
+        value = value * 10 + (*str - '0');
+        str++;
+    }
+
+    // Check for trailing garbage (should only have whitespace or end)
+    while(*str == ' ' || *str == '\t') str++;
+    if(*str != '\0' && *str != '\r' && *str != '\n') return 0;
+
+    *result = value * sign;
+    return 1;
 }
 
-static int parse_format(const char *str, int *v1, int *v2, int *v3, char sep) {
-    *v1 = parse_int(&str);
-    if(*str++ != sep) return 0;
-    *v2 = parse_int(&str);
-    if(*str++ != sep) return 0;
-    *v3 = parse_int(&str);
+
+// Robust format parsing with validation for time inputs (HH:MM:SS)
+// Returns 1 on success, 0 on failure
+static int parse_time_validated(const char *str, int *h, int *m, int *s) {
+    int val1 = 0, val2 = 0, val3 = 0;
+    int digits;
+
+    // Skip whitespace
+    while(*str == ' ' || *str == '\t') str++;
+
+    // Parse hours (2 digits)
+    if(*str < '0' || *str > '9') return 0;
+    digits = 0;
+    while(*str >= '0' && *str <= '9') {
+        val1 = val1 * 10 + (*str - '0');
+        str++;
+        digits++;
+        if(digits > 2) return 0;
+    }
+    if(digits == 0) return 0;
+
+    // Check separator
+    if(*str++ != ':') return 0;
+
+    // Parse minutes (2 digits)
+    if(*str < '0' || *str > '9') return 0;
+    digits = 0;
+    while(*str >= '0' && *str <= '9') {
+        val2 = val2 * 10 + (*str - '0');
+        str++;
+        digits++;
+        if(digits > 2) return 0;
+    }
+    if(digits == 0) return 0;
+
+    // Check separator
+    if(*str++ != ':') return 0;
+
+    // Parse seconds (2 digits)
+    if(*str < '0' || *str > '9') return 0;
+    digits = 0;
+    while(*str >= '0' && *str <= '9') {
+        val3 = val3 * 10 + (*str - '0');
+        str++;
+        digits++;
+        if(digits > 2) return 0;
+    }
+    if(digits == 0) return 0;
+
+    // Check for trailing garbage
+    while(*str == ' ' || *str == '\t') str++;
+    if(*str != '\0' && *str != '\r' && *str != '\n') return 0;
+
+    *h = val1;
+    *m = val2;
+    *s = val3;
+    return 1;
+}
+
+// Robust date parsing for YYYY-MM-DD format
+// Returns 1 on success, 0 on failure
+static int parse_date_validated(const char *str, int *year, int *month, int *day) {
+    int y = 0, m = 0, d = 0;
+    int digits;
+
+    // Skip whitespace
+    while(*str == ' ' || *str == '\t') str++;
+
+    // Parse year (4 digits)
+    if(*str < '0' || *str > '9') return 0;
+    digits = 0;
+    while(*str >= '0' && *str <= '9') {
+        y = y * 10 + (*str - '0');
+        str++;
+        digits++;
+        if(digits > 4) return 0;
+    }
+    if(digits != 4) return 0; // Must be exactly 4 digits for year
+
+    // Check separator
+    if(*str++ != '-') return 0;
+
+    // Parse month (2 digits)
+    if(*str < '0' || *str > '9') return 0;
+    digits = 0;
+    while(*str >= '0' && *str <= '9') {
+        m = m * 10 + (*str - '0');
+        str++;
+        digits++;
+        if(digits > 2) return 0;
+    }
+    if(digits == 0 || digits > 2) return 0;
+
+    // Check separator
+    if(*str++ != '-') return 0;
+
+    // Parse day (2 digits)
+    if(*str < '0' || *str > '9') return 0;
+    digits = 0;
+    while(*str >= '0' && *str <= '9') {
+        d = d * 10 + (*str - '0');
+        str++;
+        digits++;
+        if(digits > 2) return 0;
+    }
+    if(digits == 0 || digits > 2) return 0;
+
+    // Check for trailing garbage
+    while(*str == ' ' || *str == '\t') str++;
+    if(*str != '\0' && *str != '\r' && *str != '\n') return 0;
+
+    *year = y;
+    *month = m;
+    *day = d;
     return 1;
 }
 
@@ -116,45 +260,98 @@ static void handle_set_time(void) {
     read_line();
 
     int h, m, s;
-    if(parse_format(input_buffer, &h, &m, &s, ':') &&
-       h <= 23 && m <= 59 && s <= 59) {
-        DS3231_Time time;
-        if(ds3231_read_time(&time) == 0) {
-            time.hours = h;
-            time.minutes = m;
-            time.seconds = s;
-            if(ds3231_write_time(&time) == 0) {
-                printf("Time set successfully!\r\n");
-            } else {
-                printf("Error: Failed to write time\r\n");
-            }
+    if(!parse_time_validated(input_buffer, &h, &m, &s)) {
+        printf("Error: Invalid format. Use HH:MM:SS (e.g., 14:30:00)\r\n");
+        return;
+    }
+
+    if(h > 23 || m > 59 || s > 59) {
+        printf("Error: Invalid time values (hours: 0-23, minutes/seconds: 0-59)\r\n");
+        return;
+    }
+
+    DS3231_Time time;
+    if(ds3231_read_time(&time) == 0) {
+        time.hours = h;
+        time.minutes = m;
+        time.seconds = s;
+        if(ds3231_write_time(&time) == 0) {
+            printf("Time set successfully!\r\n");
+        } else {
+            printf("Error: Failed to write time\r\n");
         }
     } else {
-        printf("Error: Invalid time format\r\n");
+        printf("Error: Failed to read current time\r\n");
     }
 }
 
 static void handle_set_date(void) {
-    printf("Enter date (DD/MM/YY): ");
+    printf("Enter date (YYYY-MM-DD): ");
     read_line();
 
-    int d, m, y;
-    if(parse_format(input_buffer, &d, &m, &y, '/') &&
-       d >= 1 && d <= 31 && m >= 1 && m <= 12 && y <= 99) {
-        DS3231_Time time;
-        if(ds3231_read_time(&time) == 0) {
-            time.date = d;
-            time.month = m;
-            time.year = y;
-            time.day = 1;  // Default to Sunday
-            if(ds3231_write_time(&time) == 0) {
-                printf("Date set successfully!\r\n");
-            } else {
-                printf("Error: Failed to write date\r\n");
-            }
+    int year, month, day;
+    if(!parse_date_validated(input_buffer, &year, &month, &day)) {
+        printf("Error: Invalid format. Use YYYY-MM-DD (e.g., 2024-12-25)\r\n");
+        return;
+    }
+
+    // Basic range validation
+    if(year < 2000 || year > 2099) {
+        printf("Error: Year must be between 2000 and 2099\r\n");
+        return;
+    }
+    if(month < 1 || month > 12) {
+        printf("Error: Invalid month (1-12)\r\n");
+        return;
+    }
+    if(day < 1 || day > 31) {
+        printf("Error: Invalid day (1-31)\r\n");
+        return;
+    }
+
+    // Additional validation for month-specific days
+    if((month == 4 || month == 6 || month == 9 || month == 11) && day > 30) {
+        printf("Error: Month %d only has 30 days\r\n", month);
+        return;
+    }
+
+    // Leap year calculation for February
+    int is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+    if(month == 2) {
+        if(day > 29 || (day > 28 && !is_leap)) {
+            printf("Error: February %d has only %d days\r\n", year, is_leap ? 29 : 28);
+            return;
+        }
+    }
+
+    DS3231_Time time;
+    if(ds3231_read_time(&time) == 0) {
+        time.date = day;
+        time.month = month;
+        time.year = year - 2000;  // DS3231 stores 2-digit year (00-99 for 2000-2099)
+        time.day = 1;  // Default to Sunday (could calculate from date if needed)
+        if(ds3231_write_time(&time) == 0) {
+            printf("Date set successfully!\r\n");
+        } else {
+            printf("Error: Failed to write date\r\n");
         }
     } else {
-        printf("Error: Invalid date format\r\n");
+        printf("Error: Failed to read current time\r\n");
+    }
+}
+
+// Helper function to print aging offset with PPM value
+static void print_aging_offset(const char* prefix, int8_t offset) {
+    // Each unit of aging offset = 0.1 ppm
+    int ppm_whole = offset / 10;
+    int ppm_decimal = abs(offset) % 10;
+
+    // Handle negative values properly
+    if (offset < 0 && offset > -10) {
+        // For values like -5 which should display as -0.5 ppm
+        printf("%s %d (-0.%d ppm)\r\n", prefix, offset, ppm_decimal);
+    } else {
+        printf("%s %d (%d.%d ppm)\r\n", prefix, offset, ppm_whole, ppm_decimal);
     }
 }
 
@@ -162,26 +359,29 @@ static void handle_set_aging(void) {
     printf("Enter aging offset (-128 to +127): ");
     read_line();
 
-    const char *p = input_buffer;
-    int sign = 1;
-    if(*p == '-') { sign = -1; p++; }
-    int offset = parse_int(&p) * sign;
+    int offset;
+    if(!parse_int_validated(input_buffer, &offset)) {
+        printf("Error: Invalid input. Please enter a number.\r\n");
+        return;
+    }
 
     if(offset >= -128 && offset <= 127) {
         if(ds3231_set_aging_offset(offset) == 0) {
-            printf("Aging offset set to %d (%.1f ppm)\r\n", offset, offset * 0.1);
+            print_aging_offset("Aging offset set to", offset);
+            // Note: The frequency adjustment is applied immediately via forced temperature conversion
+            printf("Frequency adjustment applied immediately.\r\n");
         } else {
             printf("Error: Failed to set aging offset\r\n");
         }
     } else {
-        printf("Error: Offset out of range\r\n");
+        printf("Error: Offset out of range (-128 to +127)\r\n");
     }
 }
 
 static void handle_read_aging(void) {
     int8_t offset;
     if(ds3231_get_aging_offset(&offset) == 0) {
-        printf("Aging offset: %d (%.1f ppm)\r\n", offset, offset * 0.1);
+        print_aging_offset("Aging offset:", offset);
     } else {
         printf("Error: Failed to read aging offset\r\n");
     }
@@ -190,7 +390,18 @@ static void handle_read_aging(void) {
 static void handle_temperature(void) {
     float temp = ds3231_get_temperature();
     if(temp > -900) {
-        printf("Temperature: %.2f°C\r\n", temp);
+        // Convert to integer representation (multiply by 100 for 2 decimal places)
+        int temp_x100 = (int)(temp * 100);
+        int temp_whole = temp_x100 / 100;
+        int temp_decimal = abs(temp_x100) % 100;
+
+        // Handle negative temperatures properly
+        if (temp < 0 && temp > -1) {
+            // For values like -0.25 which should display as -0.25°C
+            printf("Temperature: -0.%02d°C\r\n", temp_decimal);
+        } else {
+            printf("Temperature: %d.%02d°C\r\n", temp_whole, temp_decimal);
+        }
     } else {
         printf("Error: Failed to read temperature\r\n");
     }
