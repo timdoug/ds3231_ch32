@@ -32,6 +32,7 @@ static void handle_set_aging(void);
 static void handle_read_aging(void);
 static void handle_temperature(void);
 static void handle_continuous(void);
+static void handle_sqw_config(void);
 
 // Menu table
 static const MenuItem menu_items[] = {
@@ -42,6 +43,7 @@ static const MenuItem menu_items[] = {
     {'5', "Read aging offset",      handle_read_aging},
     {'6', "Read temperature",       handle_temperature},
     {'7', "Continuous display",     handle_continuous},
+    {'8', "Configure SQW output",   handle_sqw_config},
     {0, NULL, NULL}  // Terminator
 };
 
@@ -56,9 +58,16 @@ static void print_menu(void) {
 }
 
 static void print_time(const DS3231_Time *time) {
-    printf("Time: %02d:%02d:%02d  Date: %04d-%02d-%02d  Day: %d\r\n",
+    // Day names - Based on empirical observation: 1=Saturday for Nov 1, 2025
+    // Array indexed 0-7 where index matches DS3231 day value
+    const char *day_names[] = {"???", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"};
+
+    // Ensure day is in valid range (1-7)
+    const char *day_name = (time->day >= 1 && time->day <= 7) ? day_names[time->day] : "???";
+
+    printf("Time: %02d:%02d:%02d  Date: %04d-%02d-%02d  Day: %s\r\n",
            time->hours, time->minutes, time->seconds,
-           2000 + time->year, time->month, time->date, time->day);
+           2000 + time->year, time->month, time->date, day_name);
 }
 
 static char get_char(void) {
@@ -427,6 +436,103 @@ static void handle_continuous(void) {
             }
             Delay_Ms(10);
         }
+    }
+}
+
+static void handle_sqw_config(void) {
+    uint8_t enabled, frequency, battery_backed;
+
+    // First, read current configuration
+    if(ds3231_get_sqw_config(&enabled, &frequency, &battery_backed) == 0) {
+        printf("\r\nCurrent SQW Configuration:\r\n");
+        printf("  Status: %s\r\n", enabled ? "Enabled" : "Disabled");
+
+        if(enabled) {
+            const char *freq_str;
+            switch(frequency) {
+                case DS3231_SQW_1HZ:      freq_str = "1 Hz"; break;
+                case DS3231_SQW_1024HZ:   freq_str = "1.024 kHz"; break;
+                case DS3231_SQW_4096HZ:   freq_str = "4.096 kHz"; break;
+                case DS3231_SQW_8192HZ:   freq_str = "8.192 kHz"; break;
+                default:                  freq_str = "Unknown"; break;
+            }
+            printf("  Frequency: %s\r\n", freq_str);
+            printf("  Battery-backed: %s\r\n", battery_backed ? "Yes" : "No");
+        }
+    } else {
+        printf("Error: Failed to read SQW configuration\r\n");
+    }
+
+    printf("\r\nSQW Output Options:\r\n");
+    printf("1. Enable 1 Hz output\r\n");
+    printf("2. Enable 1.024 kHz output\r\n");
+    printf("3. Enable 4.096 kHz output\r\n");
+    printf("4. Enable 8.192 kHz output\r\n");
+    printf("5. Enable 1 Hz (battery-backed)\r\n");
+    printf("6. Disable SQW output\r\n");
+    printf("0. Cancel\r\n");
+    printf("Select option: ");
+
+    char choice = get_char();
+    printf("%c\r\n", choice);
+
+    switch(choice) {
+        case '1':
+            if(ds3231_set_sqw_output(DS3231_SQW_1HZ, 0) == 0) {
+                printf("SQW output enabled at 1 Hz\r\n");
+            } else {
+                printf("Error: Failed to configure SQW output\r\n");
+            }
+            break;
+
+        case '2':
+            if(ds3231_set_sqw_output(DS3231_SQW_1024HZ, 0) == 0) {
+                printf("SQW output enabled at 1.024 kHz\r\n");
+            } else {
+                printf("Error: Failed to configure SQW output\r\n");
+            }
+            break;
+
+        case '3':
+            if(ds3231_set_sqw_output(DS3231_SQW_4096HZ, 0) == 0) {
+                printf("SQW output enabled at 4.096 kHz\r\n");
+            } else {
+                printf("Error: Failed to configure SQW output\r\n");
+            }
+            break;
+
+        case '4':
+            if(ds3231_set_sqw_output(DS3231_SQW_8192HZ, 0) == 0) {
+                printf("SQW output enabled at 8.192 kHz\r\n");
+            } else {
+                printf("Error: Failed to configure SQW output\r\n");
+            }
+            break;
+
+        case '5':
+            if(ds3231_set_sqw_output(DS3231_SQW_1HZ, 1) == 0) {
+                printf("SQW output enabled at 1 Hz (battery-backed)\r\n");
+                printf("Note: SQW will continue on battery power if main power fails\r\n");
+            } else {
+                printf("Error: Failed to configure SQW output\r\n");
+            }
+            break;
+
+        case '6':
+            if(ds3231_disable_sqw_output() == 0) {
+                printf("SQW output disabled\r\n");
+            } else {
+                printf("Error: Failed to disable SQW output\r\n");
+            }
+            break;
+
+        case '0':
+            printf("Cancelled\r\n");
+            break;
+
+        default:
+            printf("Invalid option\r\n");
+            break;
     }
 }
 

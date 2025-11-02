@@ -17,6 +17,22 @@
 #define DS3231_REG_TEMP_MSB  0x11
 #define DS3231_REG_TEMP_LSB  0x12
 
+// Control Register (0x0E) bit definitions
+#define DS3231_CTRL_EOSC     0x80  // Enable Oscillator (0 = enabled)
+#define DS3231_CTRL_BBSQW    0x40  // Battery-Backed Square Wave Enable
+#define DS3231_CTRL_CONV     0x20  // Force Temperature Conversion
+#define DS3231_CTRL_RS2      0x10  // Rate Select bit 2
+#define DS3231_CTRL_RS1      0x08  // Rate Select bit 1
+#define DS3231_CTRL_INTCN    0x04  // Interrupt Control (0 = SQW output)
+#define DS3231_CTRL_A2IE     0x02  // Alarm 2 Interrupt Enable
+#define DS3231_CTRL_A1IE     0x01  // Alarm 1 Interrupt Enable
+
+// Square Wave Frequency Settings (RS2:RS1)
+#define DS3231_SQW_1HZ       0x00  // RS2=0, RS1=0: 1 Hz
+#define DS3231_SQW_1024HZ    0x08  // RS2=0, RS1=1: 1.024 kHz
+#define DS3231_SQW_4096HZ    0x10  // RS2=1, RS1=0: 4.096 kHz
+#define DS3231_SQW_8192HZ    0x18  // RS2=1, RS1=1: 8.192 kHz
+
 // I2C Configuration
 #define DS3231_SDA PC1
 #define DS3231_SCL PC2
@@ -241,6 +257,66 @@ static float ds3231_get_temperature(void) {
     uint8_t data[2];
     if(ds3231_read_burst(DS3231_REG_TEMP_MSB, data, 2)) return -999.0;
     return (float)((int8_t)data[0]) + (float)(data[1] >> 6) * 0.25;
+}
+
+// Square Wave Output Configuration
+static uint8_t ds3231_set_sqw_output(uint8_t frequency, uint8_t battery_backed) {
+    uint8_t control;
+
+    // Read current control register
+    if(ds3231_read_reg(DS3231_REG_CONTROL, &control)) return 1;
+
+    // Clear INTCN bit to enable SQW output (bit 2)
+    control &= ~DS3231_CTRL_INTCN;
+
+    // Clear RS2 and RS1 bits (bits 4-3)
+    control &= ~(DS3231_CTRL_RS2 | DS3231_CTRL_RS1);
+
+    // Set the frequency bits
+    control |= (frequency & (DS3231_CTRL_RS2 | DS3231_CTRL_RS1));
+
+    // Set battery-backed square wave if requested
+    if(battery_backed) {
+        control |= DS3231_CTRL_BBSQW;
+    } else {
+        control &= ~DS3231_CTRL_BBSQW;
+    }
+
+    // Write back the control register
+    return ds3231_write_reg(DS3231_REG_CONTROL, control);
+}
+
+// Disable Square Wave Output (enable interrupt mode)
+static uint8_t ds3231_disable_sqw_output(void) {
+    uint8_t control;
+
+    // Read current control register
+    if(ds3231_read_reg(DS3231_REG_CONTROL, &control)) return 1;
+
+    // Set INTCN bit to disable SQW output and enable INT/SQW pin for interrupts
+    control |= DS3231_CTRL_INTCN;
+
+    // Write back the control register
+    return ds3231_write_reg(DS3231_REG_CONTROL, control);
+}
+
+// Get current SQW configuration
+static uint8_t ds3231_get_sqw_config(uint8_t *enabled, uint8_t *frequency, uint8_t *battery_backed) {
+    uint8_t control;
+
+    // Read control register
+    if(ds3231_read_reg(DS3231_REG_CONTROL, &control)) return 1;
+
+    // Check if SQW is enabled (INTCN = 0)
+    *enabled = !(control & DS3231_CTRL_INTCN);
+
+    // Get frequency setting (RS2:RS1 bits)
+    *frequency = control & (DS3231_CTRL_RS2 | DS3231_CTRL_RS1);
+
+    // Check if battery-backed
+    *battery_backed = !!(control & DS3231_CTRL_BBSQW);
+
+    return 0;
 }
 
 #endif
