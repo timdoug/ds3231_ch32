@@ -27,6 +27,13 @@
 #define DS3231_CTRL_A2IE     0x02  // Alarm 2 Interrupt Enable
 #define DS3231_CTRL_A1IE     0x01  // Alarm 1 Interrupt Enable
 
+// Status Register (0x0F) bit definitions
+#define DS3231_STAT_OSF      0x80  // Oscillator Stop Flag
+#define DS3231_STAT_EN32KHZ  0x08  // Enable 32kHz Output
+#define DS3231_STAT_BSY      0x04  // Busy (temperature conversion in progress)
+#define DS3231_STAT_A2F      0x02  // Alarm 2 Flag
+#define DS3231_STAT_A1F      0x01  // Alarm 1 Flag
+
 // Square Wave Frequency Settings (RS2:RS1)
 #define DS3231_SQW_1HZ       0x00  // RS2=0, RS1=0: 1 Hz
 #define DS3231_SQW_1024HZ    0x08  // RS2=0, RS1=1: 1.024 kHz
@@ -223,15 +230,45 @@ error:
 
 // Force a temperature conversion to apply aging offset immediately
 static uint8_t ds3231_force_temp_conversion(void) {
-    uint8_t control;
+    uint8_t status, control;
+
+    // First check if a conversion is already in progress (BSY bit)
+    if(ds3231_read_reg(DS3231_REG_STATUS, &status)) return 1;
+
+    if(status & DS3231_STAT_BSY) {
+        // Conversion already in progress, wait for it to complete
+        // Timeout after ~10ms (typical conversion takes 2ms)
+        for(int i = 0; i < 10; i++) {
+            Delay_Ms(1);
+            if(ds3231_read_reg(DS3231_REG_STATUS, &status)) return 1;
+            if(!(status & DS3231_STAT_BSY)) break;
+        }
+        // If still busy after timeout, return error
+        if(status & DS3231_STAT_BSY) return 1;
+    }
+
     // Read current control register
     if(ds3231_read_reg(DS3231_REG_CONTROL, &control)) return 1;
 
-    // Set CONV bit (bit 5) to force temperature conversion
-    control |= 0x20;  // CONV bit is bit 5
+    // Set CONV bit to force temperature conversion
+    control |= DS3231_CTRL_CONV;
 
     // Write back control register
-    return ds3231_write_reg(DS3231_REG_CONTROL, control);
+    if(ds3231_write_reg(DS3231_REG_CONTROL, control)) return 1;
+
+    // Wait for conversion to complete (CONV bit will clear when done)
+    // According to datasheet, this takes approximately 2ms
+    for(int i = 0; i < 10; i++) {
+        Delay_Ms(1);
+        if(ds3231_read_reg(DS3231_REG_CONTROL, &control)) return 1;
+        if(!(control & DS3231_CTRL_CONV)) {
+            // Conversion complete
+            return 0;
+        }
+    }
+
+    // Timeout - conversion didn't complete in expected time
+    return 1;
 }
 
 static inline uint8_t ds3231_set_aging_offset(int8_t offset) {
