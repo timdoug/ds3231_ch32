@@ -49,12 +49,11 @@ static const MenuItem menu_items[] = {
 
 // Utility functions
 static void print_menu(void) {
-    printf("\r\n==== DS3231 RTC Configuration ====\r\n");
+    printf("\r\n=== DS3231 ===\r\n");
     for(const MenuItem *item = menu_items; item->key; item++) {
         printf("%c. %s\r\n", item->key, item->description);
     }
-    printf("h. Show this menu\r\n");
-    printf("Select option: ");
+    printf("h. Help\r\n> ");
 }
 
 static void print_time(const DS3231_Time *time) {
@@ -282,22 +281,22 @@ static void handle_read_time(void) {
     if(ds3231_read_time(&time) == 0) {
         print_time(&time);
     } else {
-        printf("Error: Failed to read time\r\n");
+        printf("ERR: Read fail\r\n");
     }
 }
 
 static void handle_set_time(void) {
-    printf("Enter time (HH:MM:SS): ");
+    printf("Time (HH:MM:SS): ");
     read_line();
 
     int h, m, s;
     if(!parse_time_validated(input_buffer, &h, &m, &s)) {
-        printf("Error: Invalid format. Use HH:MM:SS (e.g., 14:30:00)\r\n");
+        printf("ERR: Format\r\n");
         return;
     }
 
     if(h > 23 || m > 59 || s > 59) {
-        printf("Error: Invalid time values (hours: 0-23, minutes/seconds: 0-59)\r\n");
+        printf("ERR: Range\r\n");
         return;
     }
 
@@ -307,67 +306,55 @@ static void handle_set_time(void) {
         time.minutes = m;
         time.seconds = s;
         if(ds3231_write_time(&time) == 0) {
-            printf("Time set successfully!\r\n");
+            printf("OK\r\n");
         } else {
-            printf("Error: Failed to write time\r\n");
+            printf("ERR: Write\r\n");
         }
     } else {
-        printf("Error: Failed to read current time\r\n");
+        printf("ERR: Read\r\n");
     }
 }
 
 static void handle_set_date(void) {
-    printf("Enter date (YYYY-MM-DD): ");
+    printf("Date (YYYY-MM-DD): ");
     read_line();
 
     int year, month, day;
     if(!parse_date_validated(input_buffer, &year, &month, &day)) {
-        printf("Error: Invalid format. Use YYYY-MM-DD (e.g., 2024-12-25)\r\n");
+        printf("ERR: Format\r\n");
         return;
     }
 
-    // Basic range validation
-    if(year < 2000 || year > 2099) {
-        printf("Error: Year must be between 2000 and 2099\r\n");
-        return;
-    }
-    if(month < 1 || month > 12) {
-        printf("Error: Invalid month (1-12)\r\n");
-        return;
-    }
-    if(day < 1 || day > 31) {
-        printf("Error: Invalid day (1-31)\r\n");
+    // Simplified validation - combine all checks
+    if(year < 2000 || year > 2099 || month < 1 || month > 12 || day < 1 || day > 31) {
+        printf("ERR: Range\r\n");
         return;
     }
 
-    // Additional validation for month-specific days
-    if((month == 4 || month == 6 || month == 9 || month == 11) && day > 30) {
-        printf("Error: Month %d only has 30 days\r\n", month);
-        return;
+    // Days per month validation (simplified)
+    static const uint8_t days_in_month[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    uint8_t max_day = days_in_month[month-1];
+    if(month == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))) {
+        max_day = 29; // Leap year
     }
-
-    // Leap year calculation for February
-    int is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-    if(month == 2) {
-        if(day > 29 || (day > 28 && !is_leap)) {
-            printf("Error: February %d has only %d days\r\n", year, is_leap ? 29 : 28);
-            return;
-        }
+    if(day > max_day) {
+        printf("ERR: Day\r\n");
+        return;
     }
 
     DS3231_Time time;
     if(ds3231_read_time(&time) == 0) {
         time.date = day;
         time.month = month;
-        time.year = year - 2000;  // DS3231 stores 2-digit year (00-99 for 2000-2099)
-        time.day = calculate_day_of_week(year, month, day);  // Calculate correct day-of-week
+        time.year = year - 2000;
+        time.day = calculate_day_of_week(year, month, day);
         if(ds3231_write_time(&time) == 0) {
-            printf("Date set successfully!\r\n");
+            printf("OK\r\n");
         } else {
-            printf("Error: Failed to write date\r\n");
+            printf("ERR: Write\r\n");
         }
     } else {
-        printf("Error: Failed to read current time\r\n");
+        printf("ERR: Read\r\n");
     }
 }
 
@@ -387,34 +374,32 @@ static void print_aging_offset(const char* prefix, int8_t offset) {
 }
 
 static void handle_set_aging(void) {
-    printf("Enter aging offset (-128 to +127): ");
+    printf("Aging (-128..127): ");
     read_line();
 
     int offset;
     if(!parse_int_validated(input_buffer, &offset)) {
-        printf("Error: Invalid input. Please enter a number.\r\n");
+        printf("ERR: Number\r\n");
         return;
     }
 
     if(offset >= -128 && offset <= 127) {
         if(ds3231_set_aging_offset(offset) == 0) {
-            print_aging_offset("Aging offset set to", offset);
-            // Note: The frequency adjustment is applied immediately via forced temperature conversion
-            printf("Frequency adjustment applied immediately.\r\n");
+            print_aging_offset("Set:", offset);
         } else {
-            printf("Error: Failed to set aging offset\r\n");
+            printf("ERR: Write\r\n");
         }
     } else {
-        printf("Error: Offset out of range (-128 to +127)\r\n");
+        printf("ERR: Range\r\n");
     }
 }
 
 static void handle_read_aging(void) {
     int8_t offset;
     if(ds3231_get_aging_offset(&offset) == 0) {
-        print_aging_offset("Aging offset:", offset);
+        print_aging_offset("Aging:", offset);
     } else {
-        printf("Error: Failed to read aging offset\r\n");
+        printf("ERR: Read\r\n");
     }
 }
 
@@ -427,17 +412,17 @@ static void handle_temperature(void) {
         // Handle negative temperatures properly
         if (temp_x100 < 0 && temp_x100 > -100) {
             // For values like -0.25 which should display as -0.25°C
-            printf("Temperature: -0.%02d°C\r\n", temp_decimal);
+            printf("Temp: -0.%02dC\r\n", temp_decimal);
         } else {
-            printf("Temperature: %d.%02d°C\r\n", temp_whole, temp_decimal);
+            printf("Temp: %d.%02dC\r\n", temp_whole, temp_decimal);
         }
     } else {
-        printf("Error: Failed to read temperature\r\n");
+        printf("ERR: Read\r\n");
     }
 }
 
 static void handle_continuous(void) {
-    printf("Continuous display (press any key to stop):\r\n");
+    printf("Continuous (any key=stop):\r\n");
 
     while(1) {
         DS3231_Time time;
@@ -451,7 +436,7 @@ static void handle_continuous(void) {
         for(int i = 0; i < 10; i++) {
             if(USART1->STATR & USART_STATR_RXNE) {
                 get_char();  // Consume character
-                printf("\r\nExiting continuous display...\r\n");
+                printf("\r\n");
                 return;
             }
             Delay_Ms(10);
@@ -464,95 +449,49 @@ static void handle_sqw_config(void) {
 
     // First, read current configuration
     if(ds3231_get_sqw_config(&enabled, &frequency, &battery_backed) == 0) {
-        printf("\r\nCurrent SQW Configuration:\r\n");
-        printf("  Status: %s\r\n", enabled ? "Enabled" : "Disabled");
-
+        printf("\r\nSQW: %s", enabled ? "ON" : "OFF");
         if(enabled) {
-            const char *freq_str;
+            const char *freq_str = "?";
             switch(frequency) {
-                case DS3231_SQW_1HZ:      freq_str = "1 Hz"; break;
-                case DS3231_SQW_1024HZ:   freq_str = "1.024 kHz"; break;
-                case DS3231_SQW_4096HZ:   freq_str = "4.096 kHz"; break;
-                case DS3231_SQW_8192HZ:   freq_str = "8.192 kHz"; break;
-                default:                  freq_str = "Unknown"; break;
+                case DS3231_SQW_1HZ:      freq_str = "1Hz"; break;
+                case DS3231_SQW_1024HZ:   freq_str = "1k"; break;
+                case DS3231_SQW_4096HZ:   freq_str = "4k"; break;
+                case DS3231_SQW_8192HZ:   freq_str = "8k"; break;
             }
-            printf("  Frequency: %s\r\n", freq_str);
-            printf("  Battery-backed: %s\r\n", battery_backed ? "Yes" : "No");
+            printf(" @%s%s", freq_str, battery_backed ? "+BAT" : "");
         }
+        printf("\r\n");
     } else {
-        printf("Error: Failed to read SQW configuration\r\n");
+        printf("ERR: Read\r\n");
     }
 
-    printf("\r\nSQW Output Options:\r\n");
-    printf("1. Enable 1 Hz output\r\n");
-    printf("2. Enable 1.024 kHz output\r\n");
-    printf("3. Enable 4.096 kHz output\r\n");
-    printf("4. Enable 8.192 kHz output\r\n");
-    printf("5. Enable 1 Hz (battery-backed)\r\n");
-    printf("6. Disable SQW output\r\n");
-    printf("0. Cancel\r\n");
-    printf("Select option: ");
+    printf("1=1Hz 2=1k 3=4k 4=8k 5=1Hz+BAT 6=OFF: ");
 
     char choice = get_char();
     printf("%c\r\n", choice);
 
+    uint8_t freq = 0xff, bat = 0;
+    const char *msg = "";
+
     switch(choice) {
-        case '1':
-            if(ds3231_set_sqw_output(DS3231_SQW_1HZ, 0) == 0) {
-                printf("SQW output enabled at 1 Hz\r\n");
-            } else {
-                printf("Error: Failed to configure SQW output\r\n");
-            }
-            break;
-
-        case '2':
-            if(ds3231_set_sqw_output(DS3231_SQW_1024HZ, 0) == 0) {
-                printf("SQW output enabled at 1.024 kHz\r\n");
-            } else {
-                printf("Error: Failed to configure SQW output\r\n");
-            }
-            break;
-
-        case '3':
-            if(ds3231_set_sqw_output(DS3231_SQW_4096HZ, 0) == 0) {
-                printf("SQW output enabled at 4.096 kHz\r\n");
-            } else {
-                printf("Error: Failed to configure SQW output\r\n");
-            }
-            break;
-
-        case '4':
-            if(ds3231_set_sqw_output(DS3231_SQW_8192HZ, 0) == 0) {
-                printf("SQW output enabled at 8.192 kHz\r\n");
-            } else {
-                printf("Error: Failed to configure SQW output\r\n");
-            }
-            break;
-
-        case '5':
-            if(ds3231_set_sqw_output(DS3231_SQW_1HZ, 1) == 0) {
-                printf("SQW output enabled at 1 Hz (battery-backed)\r\n");
-                printf("Note: SQW will continue on battery power if main power fails\r\n");
-            } else {
-                printf("Error: Failed to configure SQW output\r\n");
-            }
-            break;
-
+        case '1': freq = DS3231_SQW_1HZ; msg = "1Hz"; break;
+        case '2': freq = DS3231_SQW_1024HZ; msg = "1k"; break;
+        case '3': freq = DS3231_SQW_4096HZ; msg = "4k"; break;
+        case '4': freq = DS3231_SQW_8192HZ; msg = "8k"; break;
+        case '5': freq = DS3231_SQW_1HZ; bat = 1; msg = "1Hz+BAT"; break;
         case '6':
-            if(ds3231_disable_sqw_output() == 0) {
-                printf("SQW output disabled\r\n");
-            } else {
-                printf("Error: Failed to disable SQW output\r\n");
-            }
-            break;
+            printf(ds3231_disable_sqw_output() == 0 ? "OFF\r\n" : "ERR\r\n");
+            return;
+        case '0': return;
+        default: printf("ERR\r\n"); return;
+    }
 
-        case '0':
-            printf("Cancelled\r\n");
-            break;
-
-        default:
-            printf("Invalid option\r\n");
-            break;
+    if(freq != 0xff) {
+        if(ds3231_set_sqw_output(freq, bat) == 0) {
+            printf("SQW=%s\r\n", msg);
+        } else {
+            printf("ERR\r\n");
+        }
     }
 }
 
@@ -560,21 +499,18 @@ int main(void) {
     SystemInit();
     USART1->CTLR1 |= USART_CTLR1_RE;  // Enable UART RX
 
-    printf("\r\n\r\n===============================\r\n");
-    printf("DS3231 RTC Configuration Tool\r\n");
-    printf("===============================\r\n");
+    printf("\r\n\r\nDS3231 RTC\r\n");
 
     ds3231_i2c_init();
-    printf("I2C initialized on PC1(SDA) PC2(SCL)\r\n");
+    printf("I2C: PC1/PC2\r\n");
 
     // Test communication
     DS3231_Time time;
     if(ds3231_read_time(&time) == 0) {
-        printf("DS3231 detected! Current ");
+        printf("OK: ");
         print_time(&time);
     } else {
-        printf("Warning: Could not communicate with DS3231\r\n");
-        printf("Check connections: SDA=PC1, SCL=PC2\r\n");
+        printf("WARN: No DS3231\r\n");
     }
 
     print_menu();
@@ -596,12 +532,12 @@ int main(void) {
             if(cmd == 'h' || cmd == 'H') {
                 print_menu();
             } else {
-                printf("Unknown command. Press 'h' for help.\r\n");
+                printf("?\r\n");
             }
         }
 
         if(cmd != 'h' && cmd != 'H') {
-            printf("\r\nSelect option: ");
+            printf("\r\n> ");
         }
     }
 }
