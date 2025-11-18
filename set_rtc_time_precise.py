@@ -156,7 +156,7 @@ def set_rtc_time_precise(port, baud_rate=115200, timezone_offset=None, auto_cali
         print("\nSynchronizing to next second boundary...")
 
         # Prepare command in advance
-        time_command = b'2'
+        time_command = b't'  # Letter command for set time
 
         # Wait for next second boundary
         sync_time = sync_to_next_second()
@@ -185,12 +185,12 @@ def set_rtc_time_precise(port, baud_rate=115200, timezone_offset=None, auto_cali
 
         # Read response
         response = ser.read(1000).decode('utf-8', errors='ignore')
-        if "successfully" in response.lower():
+        if "OK" in response or "successfully" in response.lower():
             print("  ✓ Time set successfully")
 
         # Set date
         time.sleep(0.2)
-        ser.write(b'3')  # Select "Set date" option
+        ser.write(b'd')  # Select "Set date" option (letter command)
         time.sleep(0.15)
 
         # Send date
@@ -200,7 +200,7 @@ def set_rtc_time_precise(port, baud_rate=115200, timezone_offset=None, auto_cali
 
         # Read response
         response = ser.read(1000).decode('utf-8', errors='ignore')
-        if "successfully" in response.lower():
+        if "OK" in response or "successfully" in response.lower():
             print("  ✓ Date set successfully")
             # The C code now automatically calculates the correct day-of-week
             # when setting the date, so no additional action needed
@@ -212,7 +212,7 @@ def set_rtc_time_precise(port, baud_rate=115200, timezone_offset=None, auto_cali
         # Read current RTC time multiple times to check consistency
         readings = []
         for i in range(3):
-            ser.write(b'1')  # Read time command
+            ser.write(b'r')  # Read time command (letter command)
             time.sleep(0.15)
             read_time = datetime.now()
 
@@ -221,32 +221,35 @@ def set_rtc_time_precise(port, baud_rate=115200, timezone_offset=None, auto_cali
                 lines = response.strip().split('\n')
 
                 for line in lines:
-                    if 'Time:' in line:
-                        # Extract time from response
-                        time_part = line.split('Time:')[1].strip()
-                        if i == 0:  # Only print first reading
-                            print(f"  RTC time: {time_part}")
-                            print(f"  System time: {read_time.strftime('%H:%M:%S')}")
-
-                        # Parse and compare times
+                    # Parse ISO 8601 format: YYYY-MM-DDTHH:MM:SS Day
+                    if 'T' in line and ':' in line:
                         try:
-                            rtc_time_str = time_part.split()[0]  # Get just HH:MM:SS part
-                            rtc_h, rtc_m, rtc_s = map(int, rtc_time_str.split(':'))
-                            rtc_seconds = rtc_h * 3600 + rtc_m * 60 + rtc_s
+                            # Extract just the datetime part (before day name)
+                            datetime_str = line.strip().split()[0] if ' ' in line else line.strip()
 
-                            sys_seconds = read_time.hour * 3600 + read_time.minute * 60 + read_time.second
+                            if i == 0:  # Only print first reading
+                                print(f"  RTC time: {datetime_str}")
+                                print(f"  System time: {read_time.strftime('%Y-%m-%dT%H:%M:%S')}")
 
-                            # Calculate difference
-                            diff = rtc_seconds - sys_seconds
+                            # Parse ISO 8601 format
+                            if 'T' in datetime_str:
+                                time_part = datetime_str.split('T')[1]
+                                rtc_h, rtc_m, rtc_s = map(int, time_part.split(':'))
+                                rtc_seconds = rtc_h * 3600 + rtc_m * 60 + rtc_s
 
-                            # Handle day boundary
-                            if diff > 43200:  # More than 12 hours ahead
-                                diff -= 86400
-                            elif diff < -43200:  # More than 12 hours behind
-                                diff += 86400
+                                sys_seconds = read_time.hour * 3600 + read_time.minute * 60 + read_time.second
 
-                            readings.append(diff)
-                        except:
+                                # Calculate difference
+                                diff = rtc_seconds - sys_seconds
+
+                                # Handle day boundary
+                                if diff > 43200:  # More than 12 hours ahead
+                                    diff -= 86400
+                                elif diff < -43200:  # More than 12 hours behind
+                                    diff += 86400
+
+                                readings.append(diff)
+                        except Exception as e:
                             pass
 
             time.sleep(0.5)

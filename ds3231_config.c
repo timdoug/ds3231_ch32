@@ -36,14 +36,14 @@ static void handle_sqw_config(void);
 
 // Menu table
 static const MenuItem menu_items[] = {
-    {'1', "Read time/date",         handle_read_time},
-    {'2', "Set time (HH:MM:SS)",    handle_set_time},
-    {'3', "Set date (YYYY-MM-DD)",  handle_set_date},
-    {'4', "Set aging offset",       handle_set_aging},
-    {'5', "Read aging offset",      handle_read_aging},
-    {'6', "Read temperature",       handle_temperature},
-    {'7', "Continuous display",     handle_continuous},
-    {'8', "Configure SQW output",   handle_sqw_config},
+    {'r', "Read date/time",         handle_read_time},
+    {'t', "Set time (HH:MM:SS)",    handle_set_time},
+    {'d', "Set date (YYYY-MM-DD)",  handle_set_date},
+    {'a', "Set aging offset",       handle_set_aging},
+    {'g', "Get aging offset",       handle_read_aging},
+    {'e', "Temperature",            handle_temperature},
+    {'c', "Continuous display",     handle_continuous},
+    {'s', "SQW configuration",      handle_sqw_config},
     {0, NULL, NULL}  // Terminator
 };
 
@@ -59,14 +59,13 @@ static void print_menu(void) {
 static void print_time(const DS3231_Time *time) {
     // Day names - Based on empirical observation: 1=Saturday for Nov 1, 2025
     // Array indexed 0-7 where index matches DS3231 day value
-    const char *day_names[] = {"???", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"};
+    const char *day_names[] = {"?", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"};
+    const char *day_name = (time->day >= 1 && time->day <= 7) ? day_names[time->day] : "?";
 
-    // Ensure day is in valid range (1-7)
-    const char *day_name = (time->day >= 1 && time->day <= 7) ? day_names[time->day] : "???";
-
-    printf("Time: %02d:%02d:%02d  Date: %04d-%02d-%02d  Day: %s\r\n",
-           time->hours, time->minutes, time->seconds,
-           2000 + time->year, time->month, time->date, day_name);
+    // ISO 8601 format with day of week
+    printf("%04d-%02d-%02dT%02d:%02d:%02d %s\r\n",
+           2000 + time->year, time->month, time->date,
+           time->hours, time->minutes, time->seconds, day_name);
 }
 
 static char get_char(void) {
@@ -465,7 +464,7 @@ static void handle_sqw_config(void) {
         printf("ERR: Read\r\n");
     }
 
-    printf("1=1Hz 2=1k 3=4k 4=8k 5=1Hz+BAT 6=OFF: ");
+    printf("l=1Hz m=1k h=4k v=8k b=1Hz+BAT x=OFF: ");
 
     char choice = get_char();
     printf("%c\r\n", choice);
@@ -474,12 +473,12 @@ static void handle_sqw_config(void) {
     const char *msg = "";
 
     switch(choice) {
-        case '1': freq = DS3231_SQW_1HZ; msg = "1Hz"; break;
-        case '2': freq = DS3231_SQW_1024HZ; msg = "1k"; break;
-        case '3': freq = DS3231_SQW_4096HZ; msg = "4k"; break;
-        case '4': freq = DS3231_SQW_8192HZ; msg = "8k"; break;
-        case '5': freq = DS3231_SQW_1HZ; bat = 1; msg = "1Hz+BAT"; break;
-        case '6':
+        case 'l': freq = DS3231_SQW_1HZ; msg = "1Hz"; break;
+        case 'm': freq = DS3231_SQW_1024HZ; msg = "1k"; break;
+        case 'h': freq = DS3231_SQW_4096HZ; msg = "4k"; break;
+        case 'v': freq = DS3231_SQW_8192HZ; msg = "8k"; break;
+        case 'b': freq = DS3231_SQW_1HZ; bat = 1; msg = "1Hz+BAT"; break;
+        case 'x':
             printf(ds3231_disable_sqw_output() == 0 ? "OFF\r\n" : "ERR\r\n");
             return;
         case '0': return;
