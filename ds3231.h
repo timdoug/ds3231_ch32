@@ -290,10 +290,22 @@ static uint8_t ds3231_get_aging_offset(int8_t *offset) {
     return 0;
 }
 
-static float ds3231_get_temperature(void) {
+// Returns temperature in hundredths of a degree Celsius
+// e.g., 2525 = 25.25°C, -525 = -5.25°C
+// Returns -99900 on error (equivalent to old -999.0)
+static int32_t ds3231_get_temperature_x100(void) {
     uint8_t data[2];
-    if(ds3231_read_burst(DS3231_REG_TEMP_MSB, data, 2)) return -999.0;
-    return (float)((int8_t)data[0]) + (float)(data[1] >> 6) * 0.25;
+    if(ds3231_read_burst(DS3231_REG_TEMP_MSB, data, 2)) return -99900;
+
+    // MSB is signed integer degrees
+    int32_t temp_x100 = ((int8_t)data[0]) * 100;
+
+    // LSB bits 7-6 are fractional part in 0.25°C steps
+    // 00 = 0.00, 01 = 0.25, 10 = 0.50, 11 = 0.75
+    uint8_t frac_bits = (data[1] >> 6) & 0x03;
+    temp_x100 += frac_bits * 25;  // Each step is 0.25°C = 25 hundredths
+
+    return temp_x100;
 }
 
 // Square Wave Output Configuration

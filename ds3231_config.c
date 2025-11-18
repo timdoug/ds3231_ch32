@@ -419,15 +419,13 @@ static void handle_read_aging(void) {
 }
 
 static void handle_temperature(void) {
-    float temp = ds3231_get_temperature();
-    if(temp > -900) {
-        // Convert to integer representation (multiply by 100 for 2 decimal places)
-        int temp_x100 = (int)(temp * 100);
+    int32_t temp_x100 = ds3231_get_temperature_x100();
+    if(temp_x100 > -90000) {  // Error value is -99900
         int temp_whole = temp_x100 / 100;
         int temp_decimal = abs(temp_x100) % 100;
 
         // Handle negative temperatures properly
-        if (temp < 0 && temp > -1) {
+        if (temp_x100 < 0 && temp_x100 > -100) {
             // For values like -0.25 which should display as -0.25°C
             printf("Temperature: -0.%02d°C\r\n", temp_decimal);
         } else {
