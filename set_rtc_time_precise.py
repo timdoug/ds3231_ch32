@@ -202,6 +202,8 @@ def set_rtc_time_precise(port, baud_rate=115200, timezone_offset=None, auto_cali
         response = ser.read(1000).decode('utf-8', errors='ignore')
         if "successfully" in response.lower():
             print("  ✓ Date set successfully")
+            # The C code now automatically calculates the correct day-of-week
+            # when setting the date, so no additional action needed
 
         # Verify accuracy by reading back immediately
         print("\nVerifying synchronization accuracy...")

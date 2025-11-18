@@ -254,6 +254,28 @@ static int parse_date_validated(const char *str, int *year, int *month, int *day
     return 1;
 }
 
+// Calculate day of week from date using Zeller's congruence
+// Returns 1-7 for Sat-Fri (matching DS3231 convention)
+static int calculate_day_of_week(int year, int month, int day) {
+    // Zeller's congruence algorithm
+    // Adjust month and year for Zeller's formula (Jan/Feb are months 13/14 of previous year)
+    if (month < 3) {
+        month += 12;
+        year--;
+    }
+
+    int century = year / 100;
+    int year_of_century = year % 100;
+
+    // Zeller's formula
+    int h = (day + (13 * (month + 1)) / 5 + year_of_century +
+             year_of_century / 4 + century / 4 - 2 * century) % 7;
+
+    // Convert Zeller's output (0=Sat, 1=Sun, 2=Mon, ..., 6=Fri)
+    // to DS3231 format (1=Sat, 2=Sun, 3=Mon, ..., 7=Fri)
+    return h + 1;
+}
+
 // Menu handlers
 static void handle_read_time(void) {
     DS3231_Time time;
@@ -338,7 +360,7 @@ static void handle_set_date(void) {
         time.date = day;
         time.month = month;
         time.year = year - 2000;  // DS3231 stores 2-digit year (00-99 for 2000-2099)
-        time.day = 1;  // Default to Sunday (could calculate from date if needed)
+        time.day = calculate_day_of_week(year, month, day);  // Calculate correct day-of-week
         if(ds3231_write_time(&time) == 0) {
             printf("Date set successfully!\r\n");
         } else {
